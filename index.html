@@ -1,0 +1,616 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>vCompress — Storage Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #12151a;
+    --panel: #1a1f27;
+    --panel-raised: #212733;
+    --border: #2a3140;
+    --text: #e7e6e2;
+    --text-dim: #a4b1cd; 
+    --text-faint: #7e8da8;
+    --accent: #4fd1c5;
+    --accent-dim: #2e7a72;
+    --warn: #e8a33d;
+    --danger: #e2685f;
+    --reel-1: #4fd1c5;
+    --reel-2: #7c9eff;
+    --reel-3: #e8a33d;
+    --reel-4: #c98bdb;
+    --reel-5: #6bd47a;
+    --reel-6: #e2685f;
+    --radius: 10px;
+  }
+
+  body.light-theme {
+    --bg: #f4f6f9;
+    --panel: #ffffff;
+    --panel-raised: #f8fafc;
+    --border: #e2e8f0;
+    --text: #1e293b;
+    --text-dim: #64748b;
+    --text-faint: #94a3b8;
+    --accent: #0d9488;
+    --accent-dim: #115e59;
+    --warn: #d97706;
+    --danger: #dc2626;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Inter', -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    transition: background 0.2s, color 0.2s;
+  }
+
+  /* --- FUTURISTIC LOADING SCREEN --- */
+  #boot-loader {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    background: #0a0c10;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    transition: opacity 0.6s ease, visibility 0.6s ease;
+  }
+  #boot-loader.hidden {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .boot-logo {
+    width: 90px;
+    height: auto;
+    margin-bottom: 30px;
+    animation: pulse-glow 2s infinite alternate;
+  }
+  .boot-text {
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.25em;
+    color: var(--accent);
+    text-transform: uppercase;
+    position: relative;
+    padding-bottom: 6px;
+  }
+  .boot-text::after {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    height: 2px;
+    width: 100%;
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--accent);
+    animation: scanline 1.5s infinite cubic-bezier(0.4, 0, 0.2, 1);
+    transform-origin: left;
+  }
+  @keyframes pulse-glow {
+    0% { filter: drop-shadow(0 0 4px rgba(79, 209, 197, 0.3)); transform: scale(0.98); }
+    100% { filter: drop-shadow(0 0 18px rgba(79, 209, 197, 0.8)); transform: scale(1.02); }
+  }
+  @keyframes scanline {
+    0% { transform: scaleX(0); opacity: 0; }
+    50% { transform: scaleX(1); opacity: 1; }
+    100% { transform: scaleX(0); opacity: 0; transform-origin: right; }
+  }
+
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 32px 24px 80px; }
+
+  header.top { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 22px; }
+  .brand { display: flex; align-items: baseline; gap: 10px; }
+  .brand .mark { font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 22px; letter-spacing: -0.01em; }
+  .brand .mark .dot { color: var(--accent); }
+  .brand .sub { color: var(--text-dim); font-size: 13px; }
+
+  .controls-line { display: flex; align-items: center; gap: 12px; }
+  .refresh-line { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--text-faint); }
+  
+  .btn-ui {
+    background: var(--panel-raised); border: 1px solid var(--border); color: var(--text);
+    padding: 6px 12px; border-radius: 7px; font-size: 12.5px; font-family: inherit; cursor: pointer;
+    transition: border-color .15s, background .15s;
+  }
+  .btn-ui:hover { border-color: var(--accent-dim); }
+
+  .main-tabs {
+    display: flex; gap: 6px; margin-bottom: 22px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 4px; width: fit-content;
+  }
+  .main-tab {
+    background: none; border: none; color: var(--text-dim);
+    padding: 8px 16px; font-size: 13.5px; font-weight: 500;
+    font-family: 'Space Grotesk', sans-serif; cursor: pointer; border-radius: 7px;
+  }
+  .main-tab.active { background: var(--accent-dim); color: #eafffb; }
+
+  .section-panel { display: none; }
+  .section-panel.active { display: block; }
+
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 20px; }
+  @media (max-width: 800px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stat { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px; }
+  .stat .label { font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-faint); margin-bottom: 8px; }
+  .stat .value { font-family: 'JetBrains Mono', monospace; font-size: 22px; font-weight: 600; }
+  .stat .value.warn { color: var(--warn); }
+  .stat .sub-value { font-size: 12px; color: var(--text-dim); margin-top: 4px; }
+
+  .storage-bar-panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px 16px; margin-bottom: 24px; }
+  .storage-bar-panel .title { font-family: 'Space Grotesk', sans-serif; font-size: 14px; font-weight: 600; margin-bottom: 12px; color: var(--text); }
+  .storage-bar { display: flex; width: 100%; height: 22px; border-radius: 6px; overflow: hidden; background: var(--panel-raised); border: 1px solid var(--border); }
+  .storage-bar .seg { height: 100%; min-width: 2px; cursor: pointer; transition: opacity 0.15s; }
+  .storage-bar .seg:hover { opacity: 0.8; }
+  .storage-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 12px; }
+  .storage-legend .item { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); cursor: pointer; }
+  .storage-legend .swatch { width: 9px; height: 9px; border-radius: 2px; flex-shrink: 0; }
+
+  .search-row { display: flex; gap: 10px; margin-bottom: 16px; }
+  .search-row input {
+    flex: 1; background: var(--panel); border: 1px solid var(--border); color: var(--text);
+    padding: 11px 14px; border-radius: 8px; font-size: 14px; font-family: inherit;
+  }
+  .search-row input::placeholder { color: var(--text-faint); }
+  .search-row input:focus { outline: none; border-color: var(--accent-dim); }
+
+  .tabs { display: flex; gap: 4px; margin-bottom: 14px; border-bottom: 1px solid var(--border); }
+  .tab {
+    background: none; border: none; color: var(--text-dim); padding: 9px 14px; font-size: 13.5px;
+    font-family: inherit; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px;
+  }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .tab .count { color: var(--text-faint); font-family: 'JetBrains Mono', monospace; font-size: 11.5px; margin-left: 5px; }
+
+  .table-panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  thead th {
+    text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-faint);
+    padding: 11px 16px; border-bottom: 1px solid var(--border); font-weight: 500; cursor: pointer; user-select: none; white-space: nowrap;
+  }
+  thead th:hover { color: var(--text-dim); }
+  thead th.sorted { color: var(--accent); }
+  tbody td { padding: 10px 16px; border-bottom: 1px solid var(--border); color: var(--text); vertical-align: top; }
+  tbody tr:last-child td { border-bottom: none; }
+  td.num { text-align: right; font-family: 'JetBrains Mono', monospace; }
+  th.num { text-align: right; }
+  .school { font-weight: 500; }
+  .meta { color: var(--text-dim); font-size: 12px; }
+  a.file-link { color: var(--accent); text-decoration: none; }
+  a.file-link:hover { text-decoration: underline; }
+
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 20px; font-size: 11px; font-family: 'JetBrains Mono', monospace; }
+  .badge.success { background: rgba(107,212,122,0.12); color: #6bd47a; }
+  .badge.failed { background: rgba(226,104,95,0.12); color: var(--danger); }
+  .badge.large { background: rgba(232,163,61,0.14); color: var(--warn); }
+
+  .empty-state { padding: 48px 20px; text-align: center; color: var(--text-faint); font-size: 13.5px; }
+  .err-banner { background: rgba(226,104,95,0.1); border: 1px solid rgba(226,104,95,0.3); color: #f0a49d; padding: 12px 16px; border-radius: 8px; font-size: 13px; margin-bottom: 20px; }
+
+  .breadcrumb { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; font-size: 13.5px; color: var(--text-dim); }
+  .breadcrumb a { color: var(--accent); text-decoration: none; cursor: pointer; }
+  .breadcrumb .current { color: var(--text); font-weight: 500; }
+
+  .folder-grid, .video-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+
+  .folder-card, .video-card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text);
+    overflow: hidden; cursor: pointer; transition: border-color .15s, transform .1s; text-align: left; width: 100%; padding: 0;
+  }
+  .folder-card:hover, .video-card:hover { border-color: var(--accent-dim); transform: translateY(-1px); }
+  
+  .folder-cover, .video-thumb { width: 100%; aspect-ratio: 16 / 9; background: var(--panel-raised); position: relative; overflow: hidden; }
+  
+  /* Standard Image vs Fallback Logo */
+  .cover-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cover-img.is-fallback { object-fit: contain; padding: 28px; opacity: 0.35; filter: grayscale(100%); }
+  
+  .folder-cover .count-chip, .video-thumb .size-chip {
+    position: absolute; bottom: 8px; right: 8px; background: rgba(18,21,26,0.85); color: #e7e6e2;
+    font-family: 'JetBrains Mono', monospace; font-size: 11.5px; padding: 3px 8px; border-radius: 20px; border: 1px solid var(--border);
+  }
+  .video-thumb .large-chip { position: absolute; top: 8px; left: 8px; background: rgba(232,163,61,0.9); color: #1c1400; font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 20px; }
+
+  .folder-info, .video-info { padding: 12px 14px; }
+  .folder-info .name, .video-info .name { font-weight: 600; font-size: 13.5px; margin-bottom: 4px; line-height: 1.3; }
+  .folder-info .meta, .video-info .meta { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-dim); }
+
+  .video-thumb .play-overlay {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(0deg, rgba(0,0,0,0.35), rgba(0,0,0,0) 50%); opacity: 0; transition: opacity .12s;
+  }
+  .video-card:hover .play-overlay { opacity: 1; }
+  .play-circle {
+    width: 40px; height: 40px; border-radius: 50%; background: rgba(18,21,26,0.75);
+    border: 1px solid rgba(255,255,255,0.25); display: flex; align-items: center; justify-content: center; color: #fff;
+  }
+  .play-circle svg { width: 16px; height: 16px; fill: currentColor; }
+
+  .player-overlay {
+    display: none; position: fixed; inset: 0; background: rgba(8,10,13,0.88); z-index: 100;
+    align-items: center; justify-content: center; padding: 24px;
+  }
+  .player-overlay.open { display: flex; }
+  .player-box { width: 100%; max-width: 960px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .player-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+  .player-head .title { font-size: 13.5px; font-weight: 500; }
+  .player-head .meta { font-size: 11.5px; color: var(--text-faint); margin-top: 2px; }
+  .player-close { background: var(--panel-raised); border: 1px solid var(--border); color: var(--text); width: 30px; height: 30px; border-radius: 7px; cursor: pointer; }
+  .player-close:hover { border-color: var(--danger); color: var(--danger); }
+  .player-frame-wrap { width: 100%; aspect-ratio: 16 / 9; background: #000; }
+  .player-frame-wrap iframe { width: 100%; height: 100%; border: none; }
+  .player-footnote { padding: 10px 16px; font-size: 11.5px; color: var(--text-faint); border-top: 1px solid var(--border); }
+
+  footer { margin-top: 32px; color: var(--text-faint); font-size: 11.5px; text-align: center; }
+</style>
+</head>
+<body>
+
+<div id="boot-loader">
+  <img src="logo.png" alt="vCompress Core" class="boot-logo">
+  <div class="boot-text">Accessing Archive...</div>
+</div>
+
+<div class="wrap">
+
+  <header class="top">
+    <div class="brand">
+      <span class="mark">vCompress<span class="dot">.</span>storage</span>
+      <span class="sub">Markaz video archive</span>
+    </div>
+    <div class="controls-line">
+      <button id="themeToggleBtn" class="btn-ui" type="button">☀️ Light Mode</button>
+      <div class="refresh-line">
+        <span id="refreshedAt">—</span>
+        <button id="refreshBtn" class="btn-ui" type="button">Refresh</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="errBanner" class="err-banner" style="display:none;"></div>
+
+  <div id="mainContent" style="display:none;">
+    <div class="main-tabs" id="mainTabs">
+      <button class="main-tab active" data-maintab="summary">Summary</button>
+      <button class="main-tab" data-maintab="screening">Screening Room</button>
+    </div>
+
+    <div class="section-panel active" id="panel-summary">
+      <div class="stats">
+        <div class="stat"><div class="label">Drive space used</div><div class="value" id="statUsed">—</div><div class="sub-value" id="statUsedSub"></div></div>
+        <div class="stat"><div class="label">Drive space free</div><div class="value" id="statFree">—</div><div class="sub-value" id="statFreeSub"></div></div>
+        <div class="stat"><div class="label">Videos on file</div><div class="value" id="statVideoCount">—</div><div class="sub-value" id="statMarkazCount"></div></div>
+        <div class="stat"><div class="label">Over 100 MB</div><div class="value warn" id="statLargeCount">—</div><div class="sub-value" id="statLargeSub"></div></div>
+      </div>
+
+      <div class="storage-bar-panel">
+        <div class="title">Storage by Markaz</div>
+        <div class="storage-bar" id="storageBar"></div>
+        <div class="storage-legend" id="storageLegend"></div>
+      </div>
+
+      <div class="search-row"><input type="text" id="searchInputSummary" placeholder="Search by school, Markaz, or AEO name…"></div>
+
+      <div class="tabs" id="subTabs">
+        <button class="tab active" data-tab="markaz">Markaz breakdown <span class="count" id="countMarkaz"></span></button>
+        <button class="tab" data-tab="videos">All videos <span class="count" id="countVideos"></span></button>
+        <button class="tab" data-tab="large">Large files <span class="count" id="countLarge"></span></button>
+        <button class="tab" data-tab="recent">Recent activity <span class="count" id="countRecent"></span></button>
+      </div>
+      <div class="table-panel"><div id="tableHost"></div></div>
+    </div>
+
+    <div class="section-panel" id="panel-screening">
+      <div class="search-row"><input type="text" id="searchInputScreening" placeholder="Search files globally or filter by Markaz folders…"></div>
+      <div class="breadcrumb" id="breadcrumb"><span class="current">All Markaz</span></div>
+      <div id="screeningHost"></div>
+    </div>
+  </div>
+
+  <footer>vCompress admin dashboard</footer>
+</div>
+
+<div class="player-overlay" id="playerOverlay">
+  <div class="player-box">
+    <div class="player-head">
+      <div>
+        <div class="title" id="playerTitle">—</div>
+        <div class="meta" id="playerMeta"></div>
+      </div>
+      <button class="player-close" id="playerClose" type="button">✕</button>
+    </div>
+    <div class="player-frame-wrap">
+      <iframe id="playerFrame" src="" allow="autoplay" allowfullscreen></iframe>
+    </div>
+    <div class="player-footnote">Playing directly from Google Drive. Ensure folder access is set to 'Anyone with link can view'.</div>
+  </div>
+</div>
+
+<script src="config.js"></script>
+<script>
+(function () {
+  var CFG = window.DASHBOARD_CONFIG || {};
+  var els = {
+    err: document.getElementById('errBanner'), bootLoader: document.getElementById('boot-loader'), main: document.getElementById('mainContent'),
+    refreshedAt: document.getElementById('refreshedAt'), refreshBtn: document.getElementById('refreshBtn'), themeToggleBtn: document.getElementById('themeToggleBtn'),
+    mainTabs: document.getElementById('mainTabs'), panelSummary: document.getElementById('panel-summary'), panelScreening: document.getElementById('panel-screening'),
+    searchSummary: document.getElementById('searchInputSummary'), searchScreening: document.getElementById('searchInputScreening'),
+    subTabs: document.getElementById('subTabs'), tableHost: document.getElementById('tableHost'), storageBar: document.getElementById('storageBar'),
+    storageLegend: document.getElementById('storageLegend'), breadcrumb: document.getElementById('breadcrumb'), screeningHost: document.getElementById('screeningHost'),
+    playerOverlay: document.getElementById('playerOverlay'), playerFrame: document.getElementById('playerFrame'), playerTitle: document.getElementById('playerTitle'),
+    playerMeta: document.getElementById('playerMeta'), playerClose: document.getElementById('playerClose')
+  };
+
+  var REEL_COLORS = ['--reel-1', '--reel-2', '--reel-3', '--reel-4', '--reel-5', '--reel-6'];
+  var LARGE_THRESHOLD = 100 * 1024 * 1024;
+
+  var state = {
+    data: null, mainTab: 'summary', activeTab: 'markaz', search: '',
+    sort: { markaz: { key: 'totalBytes', dir: -1 }, videos: { key: 'timestamp', dir: -1 }, large: { key: 'sizeBytes', dir: -1 }, recent: { key: 'timestamp', dir: -1 } },
+    markazFilter: null, screeningMarkaz: null, screeningSearch: ''
+  };
+
+  function initTheme() {
+    var savedTheme = localStorage.getItem('vcompress-theme') || 'dark';
+    if (savedTheme === 'light') { document.body.classList.add('light-theme'); els.themeToggleBtn.textContent = '🌙 Dark Mode'; }
+  }
+  els.themeToggleBtn.addEventListener('click', function() {
+    var isLight = document.body.classList.toggle('light-theme');
+    localStorage.setItem('vcompress-theme', isLight ? 'light' : 'dark');
+    els.themeToggleBtn.textContent = isLight ? '🌙 Dark Mode' : '☀️ Light Mode';
+  });
+  initTheme();
+
+  function fmtBytes(n) {
+    if (n == null) return '—'; if (n === 0) return '0 B';
+    var units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    var i = Math.floor(Math.log(n) / Math.log(1024));
+    return (n / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1) + ' ' + units[i];
+  }
+
+  function fmtDate(iso) {
+    var d = new Date(iso); if (isNaN(d.getTime())) return String(iso || '—');
+    var diffMin = (new Date() - d) / 60000;
+    if (diffMin < 1) return 'just now'; if (diffMin < 60) return Math.floor(diffMin) + 'm ago';
+    if (diffMin < 1440) return Math.floor(diffMin / 60) + 'h ago';
+    return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  }
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+
+  function getFileId(row) { return row.fileId || row.id || row.driveId || row.googleDriveId || null; }
+  function thumbUrl(fileId) { return 'https://docs.google.com/uc?export=view&id=' + encodeURIComponent(fileId); }
+  function previewUrl(fileId) { return 'https://drive.google.com/file/d/' + encodeURIComponent(fileId) + '/preview'; }
+  
+  function playIconSvg() { return '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>'; }
+
+  function matchesSearch(row, q) {
+    if (!q) return true; q = q.toLowerCase();
+    return (row.schoolName || '').toLowerCase().indexOf(q) !== -1 || (row.markaz || '').toLowerCase().indexOf(q) !== -1 || (row.aeoName || '').toLowerCase().indexOf(q) !== -1;
+  }
+
+  function sortRows(rows, sortState) {
+    var key = sortState.key, dir = sortState.dir;
+    return rows.slice().sort(function (a, b) {
+      var av = a[key], bv = b[key];
+      if (key === 'timestamp' || key === 'lastUpload') { av = new Date(av).getTime(); bv = new Date(bv).getTime(); }
+      if (typeof av === 'string') { av = av.toLowerCase(); bv = (bv || '').toLowerCase(); }
+      return av < bv ? -1 * dir : (av > bv ? 1 * dir : 0);
+    });
+  }
+
+  async function load() {
+    els.err.style.display = 'none';
+    els.main.style.display = 'none';
+    els.bootLoader.classList.remove('hidden'); // Show futuristic loader
+    try {
+      var url = CFG.API_URL + '?action=dashboard&key=' + encodeURIComponent(CFG.ADMIN_KEY);
+      var res = await fetch(url); var json = await res.json();
+      if (!json.success) throw new Error(json.error || 'Request failed.');
+      state.data = json; 
+      renderAll();
+      els.main.style.display = 'block';
+      
+      // Slight delay purely for effect so the loader doesn't flash too abruptly if cache hits fast
+      setTimeout(function() {
+        els.bootLoader.classList.add('hidden');
+      }, 400);
+
+    } catch (e) { 
+      els.bootLoader.classList.add('hidden');
+      els.err.style.display = 'block'; 
+      els.err.textContent = 'Error: ' + e.message; 
+    }
+  }
+
+  function renderStats() {
+    var q = state.data.driveQuota || {}, files = state.data.currentFiles || [];
+    document.getElementById('statUsed').textContent = fmtBytes(q.usageBytes);
+    document.getElementById('statUsedSub').textContent = q.usedPercent ? q.usedPercent + '% used' : '';
+    document.getElementById('statFree').textContent = q.freeBytes ? fmtBytes(q.freeBytes) : '—';
+    document.getElementById('statVideoCount').textContent = files.length;
+    var large = files.filter(function (f) { return f.sizeBytes > LARGE_THRESHOLD; });
+    document.getElementById('statLargeCount').textContent = large.length;
+  }
+
+  function renderStorageBar() {
+    var summary = state.data.markazSummary || [], total = summary.reduce(function (a, s) { return a + s.totalBytes; }, 0);
+    els.storageBar.innerHTML = ''; els.storageLegend.innerHTML = '';
+    summary.forEach(function (s, i) {
+      var color = 'var(' + REEL_COLORS[i % REEL_COLORS.length] + ')';
+      var seg = document.createElement('div'); seg.className = 'seg'; seg.style.width = ((s.totalBytes / total) * 100) + '%'; seg.style.background = color;
+      els.storageBar.appendChild(seg);
+      var item = document.createElement('div'); item.className = 'item'; item.innerHTML = '<span class="swatch" style="background:' + color + '"></span>' + esc(s.markaz);
+      item.addEventListener('click', function () { 
+        state.mainTab = 'screening';
+        state.screeningMarkaz = s.markaz;
+        els.panelSummary.classList.remove('active');
+        els.panelScreening.classList.add('active');
+        document.querySelector('[data-maintab="summary"]').classList.remove('active');
+        document.querySelector('[data-maintab="screening"]').classList.add('active');
+        renderScreening();
+      });
+      els.storageLegend.appendChild(item);
+    });
+  }
+
+  function th(label, key, tab, numeric) {
+    var s = state.sort[tab];
+    var sorted = s.key === key;
+    return '<th class="' + (numeric ? 'num ' : '') + (sorted ? 'sorted' : '') + '" data-sort="' + key + '">' + esc(label) + (sorted ? (s.dir === 1 ? ' ↑' : ' ↓') : '') + '</th>';
+  }
+
+  function renderTable() {
+    var d = state.data, tab = state.activeTab, html = '';
+    document.getElementById('countMarkaz').textContent = (d.markazSummary || []).length;
+    document.getElementById('countVideos').textContent = (d.currentFiles || []).length;
+    document.getElementById('countLarge').textContent = (d.currentFiles || []).filter(function (f) { return f.sizeBytes > LARGE_THRESHOLD; }).length;
+    document.getElementById('countRecent').textContent = (d.recentUploads || []).length;
+
+    if (tab === 'markaz') {
+      var rows = sortRows(d.markazSummary || [], state.sort.markaz);
+      html = '<table><thead><tr>' + th('Markaz', 'markaz', 'markaz') + th('Videos', 'fileCount', 'markaz', true) + th('Total size', 'totalBytes', 'markaz', true) + '</tr></thead><tbody>' + 
+      rows.map(function (r) { return '<tr><td class="school">' + esc(r.markaz) + '</td><td class="num">' + r.fileCount + '</td><td class="num">' + fmtBytes(r.totalBytes) + '</td></tr>'; }).join('') + '</tbody></table>';
+    } else {
+      var src = d.currentFiles || [];
+      if (tab === 'large') src = src.filter(function (f) { return f.sizeBytes > LARGE_THRESHOLD; });
+      var rows2 = sortRows(src.filter(function (f) { return matchesSearch(f, state.search); }), state.sort[tab]);
+      html = '<table><thead><tr>' + th('School', 'schoolName', tab) + th('Markaz', 'markaz', tab) + th('Size', 'sizeBytes', tab, true) + '</tr></thead><tbody>' +
+      rows2.map(function (r) { return '<tr><td class="school">' + esc(r.schoolName) + '</td><td class="meta">' + esc(r.markaz) + '</td><td class="num">' + fmtBytes(r.sizeBytes) + '</td></tr>'; }).join('') + '</tbody></table>';
+    }
+    els.tableHost.innerHTML = html;
+    
+    Array.prototype.forEach.call(els.tableHost.querySelectorAll('th[data-sort]'), function (thEl) {
+      thEl.addEventListener('click', function () { 
+        var key = thEl.dataset.sort;
+        var s = state.sort[tab];
+        if (s.key === key) { s.dir *= -1; } else { s.key = key; s.dir = key === 'schoolName' || key === 'markaz' ? 1 : -1; }
+        renderTable();
+      });
+    });
+  }
+
+  function firstThumbForMarkaz(markaz) {
+    var files = (state.data.currentFiles || []).filter(function (f) { return f.markaz === markaz && getFileId(f); });
+    return files.length ? getFileId(files[0]) : null;
+  }
+
+  function renderScreening() {
+    if (!state.screeningMarkaz && state.screeningSearch) {
+      var qGlobal = state.screeningSearch.toLowerCase();
+      var globalVideos = (state.data.currentFiles || []).filter(function (v) { return matchesSearch(v, qGlobal); });
+      if (!globalVideos.length) { els.screeningHost.innerHTML = emptyState('No matching videos found.'); return; }
+      renderVideoGrid(globalVideos); return;
+    }
+
+    if (!state.screeningMarkaz) {
+      els.breadcrumb.innerHTML = '<span class="current">All Markaz</span>';
+      var summary = state.data.markazSummary || [];
+      els.screeningHost.innerHTML = '<div class="folder-grid">' + summary.map(function (s) {
+        var tid = firstThumbForMarkaz(s.markaz);
+        // Using logo.png fallback via logic and onerror event
+        var imgSrc = tid ? thumbUrl(tid) : 'logo.png';
+        var fallbackClass = tid ? '' : ' is-fallback';
+        return '<button class="folder-card" data-markaz="' + esc(s.markaz) + '">' +
+          '<div class="folder-cover">' +
+            '<img loading="lazy" src="' + imgSrc + '" class="cover-img' + fallbackClass + '" alt="" onerror="this.onerror=null; this.src=\'logo.png\'; this.classList.add(\'is-fallback\');">' +
+            '<div class="count-chip">' + s.fileCount + ' video' + (s.fileCount === 1 ? '' : 's') + '</div>' +
+          '</div>' +
+          '<div class="folder-info">' +
+            '<div class="name">' + esc(s.markaz) + '</div>' +
+            '<div class="meta"><span>' + fmtBytes(s.totalBytes) + '</span><span>' + fmtDate(s.lastUpload) + '</span></div>' +
+          '</div>' +
+        '</button>';
+      }).join('') + '</div>';
+
+      Array.prototype.forEach.call(els.screeningHost.querySelectorAll('.folder-card'), function (card) {
+        card.addEventListener('click', function () { state.screeningMarkaz = card.dataset.markaz; renderScreening(); });
+      });
+    } else {
+      els.breadcrumb.innerHTML = '<a id="bcAll">All Markaz</a><span>/</span><span class="current">' + esc(state.screeningMarkaz) + '</span>';
+      document.getElementById('bcAll').addEventListener('click', function () { state.screeningMarkaz = null; renderScreening(); });
+
+      var videos = (state.data.currentFiles || []).filter(function (f) { return f.markaz === state.screeningMarkaz; });
+      renderVideoGrid(videos);
+    }
+  }
+
+  function renderVideoGrid(videoList) {
+    els.screeningHost.innerHTML = '<div class="video-grid">' + videoList.map(function (v, idx) {
+      var fid = getFileId(v);
+      var isLarge = v.sizeBytes > LARGE_THRESHOLD;
+      // Using logo.png fallback for missing video thumbnails
+      var imgSrc = fid ? thumbUrl(fid) : 'logo.png';
+      var fallbackClass = fid ? '' : ' is-fallback';
+      return '<button class="video-card" data-idx="' + idx + '">' +
+        '<div class="video-thumb">' +
+          '<img loading="lazy" src="' + imgSrc + '" class="cover-img' + fallbackClass + '" alt="" onerror="this.onerror=null; this.src=\'logo.png\'; this.classList.add(\'is-fallback\');">' +
+          '<div class="play-overlay"><div class="play-circle">' + playIconSvg() + '</div></div>' +
+          (isLarge ? '<div class="large-chip">100MB+</div>' : '') +
+          '<div class="size-chip">' + fmtBytes(v.sizeBytes) + '</div>' +
+        '</div>' +
+        '<div class="video-info">' +
+          '<div class="name">' + esc(v.schoolName) + '</div>' +
+          '<div class="meta"><span>' + esc(v.markaz) + '</span><span>' + fmtDate(v.timestamp) + '</span></div>' +
+        '</div>' +
+      '</button>';
+    }).join('') + '</div>';
+
+    Array.prototype.forEach.call(els.screeningHost.querySelectorAll('.video-card'), function (card) {
+      card.addEventListener('click', function () {
+        var v = videoList[Number(card.dataset.idx)];
+        var fid = getFileId(v);
+        if (!fid) { alert("Error: This record does not have a Google Drive file ID assigned in the spreadsheet."); return; }
+        els.playerTitle.textContent = v.schoolName;
+        els.playerMeta.textContent = v.markaz + ' · ' + fmtBytes(v.sizeBytes) + ' · ' + fmtDate(v.timestamp);
+        els.playerFrame.src = previewUrl(fid);
+        els.playerOverlay.classList.add('open');
+      });
+    });
+  }
+
+  els.playerClose.addEventListener('click', function() { els.playerOverlay.classList.remove('open'); els.playerFrame.src = ''; });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { els.playerOverlay.classList.remove('open'); els.playerFrame.src = ''; } });
+  
+  els.mainTabs.addEventListener('click', function (e) {
+    var btn = e.target.closest('.main-tab'); if (!btn) return;
+    state.mainTab = btn.dataset.maintab;
+    Array.prototype.forEach.call(els.mainTabs.querySelectorAll('.main-tab'), function(b){ b.classList.remove('active'); });
+    btn.classList.add('active');
+    els.panelSummary.classList.toggle('active', state.mainTab === 'summary');
+    els.panelScreening.classList.toggle('active', state.mainTab === 'screening');
+  });
+
+  els.subTabs.addEventListener('click', function (e) {
+    var btn = e.target.closest('.tab'); if (!btn) return;
+    state.activeTab = btn.dataset.tab;
+    Array.prototype.forEach.call(els.subTabs.querySelectorAll('.tab'), function(b){ b.classList.remove('active'); });
+    btn.classList.add('active');
+    renderTable();
+  });
+
+  els.searchSummary.addEventListener('input', function () { state.search = els.searchSummary.value; renderTable(); });
+  els.searchScreening.addEventListener('input', function () { state.screeningSearch = els.searchScreening.value; renderScreening(); });
+  els.refreshBtn.addEventListener('click', load);
+
+  function renderAll() { renderStats(); renderStorageBar(); renderTable(); renderScreening(); els.refreshedAt.textContent = 'Updated ' + fmtDate(state.data.generatedAt); }
+  
+  // Start Application
+  load();
+})();
+</script>
+</body>
+</html>
