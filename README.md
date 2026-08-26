@@ -72,11 +72,20 @@ way for a `doGet` to hand back raw image/video bytes with an `image/*` or
 the Android app already uses for uploads (base64 JSON POST), just read
 back in the other direction -- proven, not experimental.
 
-The tradeoff: there's no streaming. A video's full bytes are decoded into
-browser memory before playback starts, and scrubbing ahead can't seek
+The tradeoff: there's no media streaming. A video's full bytes are decoded
+into browser memory before playback starts, and scrubbing ahead can't seek
 within a buffer the way a real media URL would. Fine for reviewing one
 ~20MB school video at a time (the compression pipeline's target); would
 need a real streaming layer if usage ever grows well past that.
+
+**Download progress.** While a video is being fetched, the player shows a
+live progress bar driven by the bytes the browser has *actually received*
+off the network — the same figure you'd see in the DevTools Network tab.
+Apps Script can't hand us a download percentage, so the bar compares those
+received bytes against `Content-Length` when the backend exposes it, and
+otherwise against the recorded Drive file size as a best-effort target. The
+byte count (e.g. `12.4 MB of ~18.0 MB transfer received`) is always real;
+only the percentage target is approximate.
 
 ## Access
 
