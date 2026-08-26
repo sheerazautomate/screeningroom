@@ -279,10 +279,10 @@
   .player-status.hidden { display: none; }
   .player-status.is-error { color: #f0a49d; }
   .player-progress {
-    position: absolute; left: 0; right: 0; bottom: 0; height: 44px;
+    position: absolute; left: 0; right: 0; bottom: 0; height: 62px;
     background: linear-gradient(0deg, rgba(0,0,0,0.78), rgba(0,0,0,0));
     display: flex; flex-direction: column; justify-content: flex-end;
-    padding: 10px 16px 12px; gap: 7px;
+    padding: 10px 16px 12px; gap: 5px;
   }
   .player-progress.hidden { display: none; }
   .player-progress .progress-label {
@@ -290,6 +290,10 @@
     display: flex; justify-content: space-between; gap: 10px;
   }
   .player-progress .progress-label .pct { color: var(--accent); font-weight: 600; }
+  .player-progress .progress-sub {
+    font-family: 'JetBrains Mono', monospace; font-size: 10px; color: rgba(231,230,226,0.78);
+    min-height: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
   .player-progress-track { height: 5px; border-radius: 5px; background: rgba(255,255,255,0.16); overflow: hidden; }
   .player-progress-fill { height: 100%; width: 0%; background: var(--accent); border-radius: 5px; transition: width 0.2s ease; box-shadow: 0 0 8px rgba(79,209,197,0.6); }
   .player-progress-fill.indeterminate { width: 38%; animation: progress-slide 1.1s infinite ease-in-out; }
@@ -388,6 +392,7 @@
       <video id="playerVideo" class="hidden" controls playsinline></video>
       <div class="player-progress hidden" id="playerProgress">
         <div class="progress-label"><span id="playerProgressLabel">Downloading video…</span><span class="pct" id="playerProgressPct">0%</span></div>
+        <div class="progress-sub" id="playerProgressSub">0 B received</div>
         <div class="player-progress-track"><div class="player-progress-fill" id="playerProgressFill"></div></div>
       </div>
     </div>
@@ -410,7 +415,8 @@
     playerOverlay: document.getElementById('playerOverlay'), playerVideo: document.getElementById('playerVideo'), playerStatus: document.getElementById('playerStatus'),
     playerTitle: document.getElementById('playerTitle'), playerMeta: document.getElementById('playerMeta'), playerClose: document.getElementById('playerClose'),
     playerProgress: document.getElementById('playerProgress'), playerProgressFill: document.getElementById('playerProgressFill'),
-    playerProgressPct: document.getElementById('playerProgressPct'), playerProgressLabel: document.getElementById('playerProgressLabel')
+    playerProgressPct: document.getElementById('playerProgressPct'), playerProgressLabel: document.getElementById('playerProgressLabel'),
+    playerProgressSub: document.getElementById('playerProgressSub')
   };
 
   var REEL_COLORS = ['--reel-1', '--reel-2', '--reel-3', '--reel-4', '--reel-5', '--reel-6'];
@@ -492,23 +498,47 @@
   function fetchVideoDataUri(fileId, expectedBytes, onProgress) {
     return fetch(CFG.API_URL + '?action=adminVideo&fileId=' + encodeURIComponent(fileId))
       .then(function (r) {
-        // Stream the response body so we can report live download progress.
-        // The backend returns JSON containing the video as base64; the number
-        // of base64 characters is ~sizeBytes * 4/3, so we compare bytes
-        // received against that estimate. If no reader is available we fall
-        // back to a plain json() read (no progress).
-        if (!r.body || !r.body.getReader) { return r.json(); }
+        // Stream the response body so we can report live download progress
+        // from the bytes the browser has actually received off the network
+        // (the same value the DevTools Network tab shows), not from a
+        // percentage the server gave us (Apps Script can't give us that).
+        //
+        // We first use Content-Length when the server provided it (that is
+        // the exact transfer size). If it isn't exposed, we fall back to the
+        // recorded Drive file size as a best-effort target. Because GAS sends
+        // the bytes as base64 JSON, that target is only approximate — the
+        // important thing is that the "received" count always comes from real
+        // network bytes.
+        if (!r.body || !r.body.getReader) {
+          // No streaming reader in this browser: fall back to a plain read.
+          return r.json();
+        }
+        var total = null;
+        var totalHeader = r.headers.get('Content-Length');
+        if (totalHeader) {
+          total = Number(totalHeader);
+          if (!(total > 0)) total = null;
+        }
+        // GAS proxy inside some browsers doesn't expose Content-Length; use
+        // the record's Drive size as the expected transfer size estimate.
+        if (total == null && expectedBytes) total = expectedBytes;
+
         var reader = r.body.getReader();
         var received = 0;
         var chunks = [];
         var decoder = new TextDecoder('utf-8');
-        var totalBase64 = expectedBytes ? expectedBytes * 4 / 3 : 0;
         function pump() {
           return reader.read().then(function (res) {
-            if (res.done) { return JSON.parse(chunks.join('')); }
+            if (res.done) {
+              // Flush any text the incremental decoder still holds, then
+              // always report the final, exact received byte count.
+              chunks.push(decoder.decode());
+              if (onProgress) onProgress(total > 0 ? Math.min(1, received / total) : null, received, total);
+              return JSON.parse(chunks.join(''));
+            }
             received += res.value.byteLength;
             chunks.push(decoder.decode(res.value, { stream: true }));
-            if (onProgress) onProgress(totalBase64 > 0 ? Math.min(1, received / totalBase64) : null);
+            if (onProgress) onProgress(total > 0 ? Math.min(1, received / total) : null, received, total);
             return pump();
           });
         }
@@ -804,24 +834,31 @@
     els.playerStatus.textContent = 'Loading video…';
     els.playerOverlay.classList.add('open');
 
-    // Reset + show the download progress bar
+    // Reset + show the download progress bar.
     els.playerProgress.classList.remove('hidden');
     els.playerProgressFill.classList.remove('indeterminate');
     els.playerProgressFill.style.width = '0%';
     els.playerProgressPct.textContent = '0%';
     els.playerProgressLabel.textContent = 'Downloading video…';
+    els.playerProgressSub.textContent = '0 B received';
 
-    fetchVideoDataUri(fid, v.sizeBytes, function (p) {
-      if (p == null) {
-        // No expected size to compare against — show an indeterminate pulse.
+    fetchVideoDataUri(fid, v.sizeBytes, function (pc, received, total) {
+      // pc may be null when we have no total to compare against; the
+      // important part is the real received byte count (what the devtools
+      // Network tab would show), which we always render.
+      if (pc == null) {
         els.playerProgressFill.classList.add('indeterminate');
         els.playerProgressPct.textContent = '…';
-        return;
+      } else {
+        els.playerProgressFill.classList.remove('indeterminate');
+        var pct = Math.round(pc * 100);
+        els.playerProgressFill.style.width = pct + '%';
+        els.playerProgressPct.textContent = pct + '%';
       }
-      els.playerProgressFill.classList.remove('indeterminate');
-      var pc = Math.round(p * 100);
-      els.playerProgressFill.style.width = pc + '%';
-      els.playerProgressPct.textContent = pc + '%';
+      if (received != null) {
+        var shownTotal = total || v.sizeBytes;
+        els.playerProgressSub.textContent = fmtBytes(received) + (shownTotal ? ' of ~' + fmtBytes(shownTotal) + ' transfer' : '') + ' received';
+      }
     }).then(function (uri) {
       els.playerVideo.src = uri;
       els.playerVideo.classList.remove('hidden');
