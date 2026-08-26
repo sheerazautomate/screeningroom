@@ -272,6 +272,7 @@
   .player-close:hover { border-color: var(--danger); color: var(--danger); }
   .player-frame-wrap { width: 100%; aspect-ratio: 16 / 9; background: #000; position: relative; }
   .player-frame-wrap video { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .player-frame-wrap iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: #000; }
   .player-status {
     position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
     color: var(--text-dim); font-family: 'JetBrains Mono', monospace; font-size: 12.5px; text-align: center; padding: 20px;
@@ -301,7 +302,9 @@
     0% { margin-left: -40%; }
     100% { margin-left: 105%; }
   }
-  .player-footnote { padding: 10px 16px; font-size: 11.5px; color: var(--text-faint); border-top: 1px solid var(--border); }
+  .player-footnote { padding: 10px 16px; font-size: 11.5px; color: var(--text-faint); border-top: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .player-footnote .download-btn { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; color: var(--text); background: var(--panel-raised); border: 1px solid var(--border); }
+  .player-footnote .download-btn:hover { border-color: var(--accent-dim); }
 
   footer { margin-top: 32px; color: var(--text-faint); font-size: 11.5px; text-align: center; }
 </style>
@@ -390,13 +393,17 @@
     <div class="player-frame-wrap">
       <div class="player-status hidden" id="playerStatus"></div>
       <video id="playerVideo" class="hidden" controls playsinline></video>
+      <iframe id="playerFrame" class="hidden" title="Video player" allow="autoplay; fullscreen" allowfullscreen></iframe>
       <div class="player-progress hidden" id="playerProgress">
         <div class="progress-label"><span id="playerProgressLabel">Downloading video…</span><span class="pct" id="playerProgressPct">0%</span></div>
         <div class="progress-sub" id="playerProgressSub">0 B received</div>
         <div class="player-progress-track"><div class="player-progress-fill" id="playerProgressFill"></div></div>
       </div>
     </div>
-    <div class="player-footnote">Playing directly from this dashboard's own Drive access — no Drive sharing or Google sign-in needed.</div>
+    <div class="player-footnote">
+      <span>View-only link-share · plays in Drive's own player.</span>
+      <a class="btn-ui download-btn" id="playerDownload" href="#" target="_blank" rel="noopener">⬇ Download video</a>
+    </div>
   </div>
 </div>
 
@@ -412,11 +419,11 @@
     subTabs: document.getElementById('subTabs'), tableHost: document.getElementById('tableHost'), storageBar: document.getElementById('storageBar'),
     storageLegend: document.getElementById('storageLegend'), categoryBar: document.getElementById('categoryBar'), categoryLegend: document.getElementById('categoryLegend'),
     breadcrumb: document.getElementById('breadcrumb'), screeningHost: document.getElementById('screeningHost'),
-    playerOverlay: document.getElementById('playerOverlay'), playerVideo: document.getElementById('playerVideo'), playerStatus: document.getElementById('playerStatus'),
+    playerOverlay: document.getElementById('playerOverlay'), playerVideo: document.getElementById('playerVideo'), playerFrame: document.getElementById('playerFrame'), playerStatus: document.getElementById('playerStatus'),
     playerTitle: document.getElementById('playerTitle'), playerMeta: document.getElementById('playerMeta'), playerClose: document.getElementById('playerClose'),
     playerProgress: document.getElementById('playerProgress'), playerProgressFill: document.getElementById('playerProgressFill'),
     playerProgressPct: document.getElementById('playerProgressPct'), playerProgressLabel: document.getElementById('playerProgressLabel'),
-    playerProgressSub: document.getElementById('playerProgressSub')
+    playerProgressSub: document.getElementById('playerProgressSub'), playerDownload: document.getElementById('playerDownload')
   };
 
   var REEL_COLORS = ['--reel-1', '--reel-2', '--reel-3', '--reel-4', '--reel-5', '--reel-6'];
@@ -428,6 +435,12 @@
     sort: { markaz: { key: 'totalBytes', dir: -1 }, videos: { key: 'timestamp', dir: -1 }, large: { key: 'sizeBytes', dir: -1 }, recent: { key: 'timestamp', dir: -1 } },
     markazFilter: null, screeningMarkaz: null, screeningCategory: 'Private', screeningSearch: ''
   };
+
+  // Player session token. Incremented on every open/close; any in-flight
+  // async playback (direct stream or proxy fallback) that started under an
+  // older token bails out, so opening video A then quickly opening video B
+  // can't let A's promise paint over B — or re-open a closed player.
+  var playerSession = 0;
 
   function initTheme() {
     var savedTheme = localStorage.getItem('vcompress-theme') || 'dark';
@@ -458,6 +471,14 @@
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 
   function getFileId(row) { return row.fileId || null; }
+  /* Drive's export URL — the reliable way to *download* a public file. It
+     needs a cookie handshake (so it can't be used as an in-page <video src,
+     which is why playback uses the /preview iframe instead), but opening it
+     in a new tab downloads the file, which is exactly what the player's
+     download button uses. */
+  function driveExportUrl(fileId) {
+    return 'https://drive.google.com/uc?export=download&id=' + encodeURIComponent(fileId) + '&confirm=t';
+  }
   function playIconSvg() { return '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>'; }
   function catBadge(cat) { return cat ? '<span class="badge ' + (cat === 'PSRP' ? 'psrp' : 'private') + '">' + esc(cat) + '</span>' : ''; }
   function emptyState(msg) { return '<div class="empty-state">' + esc(msg) + '</div>'; }
@@ -547,6 +568,22 @@
       .then(function (data) {
         if (data.success === false) throw new Error(data.error || 'Video failed.');
         return 'data:' + data.contentType + ';base64,' + data.dataBase64;
+      });
+  }
+  /* Playback URL: ask the backend to make the file link-readable and hand
+     back Google Drive's own preview URL. Embedding that in an iframe is the
+     one reliable way to play a public Drive video on another site — Drive's
+     uc?export=download endpoint 403s when used as a cross-origin <video src
+     (it's a download endpoint requiring a cookie handshake), and Apps Script
+     can't proxy the raw bytes of a large file. Rejects when the backend can't
+     return a URL, so the caller can fall back to fetchVideoDataUri. */
+  function fetchDirectVideoUrl(fileId) {
+    return fetch(CFG.API_URL + '?action=adminVideoUrl&fileId=' + encodeURIComponent(fileId))
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data.success === false) throw new Error(data.error || 'Direct playback unavailable.');
+        if (!data.embedUrl) throw new Error('No playback URL returned.');
+        return data.embedUrl;
       });
   }
   function hydrateThumbs(root) {
@@ -823,18 +860,36 @@
     });
   }
 
-  function openPlayer(v) {
-    var fid = getFileId(v);
-    if (!fid) { alert('This record has no Drive file ID on record.'); return; }
-    els.playerTitle.textContent = v.schoolName;
-    els.playerMeta.textContent = v.markaz + (v.category ? ' · ' + v.category : '') + ' · ' + fmtBytes(v.sizeBytes) + ' · ' + fmtDate(v.timestamp);
+  /* Resolves once Drive's preview iframe loads for the given URL. Rejects on
+     a timeout so the caller can fall back to the base64 proxy. Bails (neither
+     resolves nor rejects) if the session has been superseded by a newer
+     open/close. Note: Drive's preview page can take a few seconds to spin up
+     the player, so we wait for the iframe's load event rather than assuming
+     it's instantly ready. */
+  function loadVideoInFrame(url, session) {
+    return new Promise(function (resolve, reject) {
+      var frame = els.playerFrame;
+      var settled = false;
+      function isStale() { return session !== playerSession; }
+      var timer = setTimeout(function () { fail(new Error('Timed out loading Drive player.')); }, 45000);
+      function done() { if (settled || isStale()) return; settled = true; clearTimeout(timer); resolve(); }
+      function fail(err) { if (settled || isStale()) return; settled = true; clearTimeout(timer); reject(err); }
+      frame.onload = done;
+      frame.src = url;
+    });
+  }
+
+  /* Fallback path: decode the whole video through the backend proxy into a
+     data: URI (see fetchVideoDataUri). Slower for large files and no real
+     seek, but works whether or not a file is shareable. */
+  function loadVideoViaProxy(fid, sizeBytes, session) {
+    function isStale() { return session !== playerSession; }
+    els.playerFrame.classList.add('hidden');
+    els.playerFrame.removeAttribute('src');
     els.playerVideo.classList.add('hidden');
     els.playerVideo.removeAttribute('src');
     els.playerStatus.classList.remove('hidden', 'is-error');
     els.playerStatus.textContent = 'Loading video…';
-    els.playerOverlay.classList.add('open');
-
-    // Reset + show the download progress bar.
     els.playerProgress.classList.remove('hidden');
     els.playerProgressFill.classList.remove('indeterminate');
     els.playerProgressFill.style.width = '0%';
@@ -842,10 +897,8 @@
     els.playerProgressLabel.textContent = 'Downloading video…';
     els.playerProgressSub.textContent = '0 B received';
 
-    fetchVideoDataUri(fid, v.sizeBytes, function (pc, received, total) {
-      // pc may be null when we have no total to compare against; the
-      // important part is the real received byte count (what the devtools
-      // Network tab would show), which we always render.
+    return fetchVideoDataUri(fid, sizeBytes, function (pc, received, total) {
+      if (isStale()) return; // don't update a stale player's progress
       if (pc == null) {
         els.playerProgressFill.classList.add('indeterminate');
         els.playerProgressPct.textContent = '…';
@@ -856,27 +909,87 @@
         els.playerProgressPct.textContent = pct + '%';
       }
       if (received != null) {
-        var shownTotal = total || v.sizeBytes;
+        var shownTotal = total || sizeBytes;
         els.playerProgressSub.textContent = fmtBytes(received) + (shownTotal ? ' of ~' + fmtBytes(shownTotal) + ' transfer' : '') + ' received';
       }
     }).then(function (uri) {
+      if (isStale()) return;
       els.playerVideo.src = uri;
       els.playerVideo.classList.remove('hidden');
       els.playerStatus.classList.add('hidden');
       els.playerProgress.classList.add('hidden');
     }).catch(function (err) {
-      els.playerStatus.textContent = err.message || 'Could not load this video.';
+      if (isStale()) return;
+      var msg = err.message || 'Could not load this video.';
+      // Files over ~25MB can't be delivered through the base64 proxy — Apps
+      // Script's ContentService caps responses around 50MB and base64 inflates
+      // by ~33%, so a 46MB video (~62MB of JSON) is killed mid-transfer and the
+      // browser reports a network error. Direct streaming fixes this, but only
+      // once the backend exposes adminVideoUrl (i.e. is redeployed).
+      if (sizeBytes > 25 * 1024 * 1024) {
+        msg += ' This video is too large to stream through the dashboard proxy. Make sure the backend is redeployed so it can stream directly from Drive.';
+      }
+      els.playerStatus.textContent = msg;
       els.playerStatus.classList.add('is-error');
       els.playerProgress.classList.add('hidden');
     });
   }
 
+  function openPlayer(v) {
+    var fid = getFileId(v);
+    if (!fid) { alert('This record has no Drive file ID on record.'); return; }
+    var session = ++playerSession;
+    els.playerTitle.textContent = v.schoolName;
+    els.playerMeta.textContent = v.markaz + (v.category ? ' · ' + v.category : '') + ' · ' + fmtBytes(v.sizeBytes) + ' · ' + fmtDate(v.timestamp);
+    // Direct download link via Drive's export URL — opens in a new tab.
+    els.playerDownload.href = driveExportUrl(fid);
+    els.playerVideo.classList.add('hidden');
+    els.playerVideo.removeAttribute('src');
+    els.playerVideo.load();
+    els.playerStatus.classList.remove('hidden', 'is-error');
+    els.playerStatus.textContent = 'Connecting…';
+    els.playerOverlay.classList.add('open');
+
+    // Reset to an indeterminate "connecting" state while we try the direct
+    // stream; the proxy fallback re-renders this with byte-level progress.
+    els.playerProgress.classList.remove('hidden');
+    els.playerProgressFill.classList.add('indeterminate');
+    els.playerProgressPct.textContent = '…';
+    els.playerProgressLabel.textContent = 'Connecting to Drive…';
+    els.playerProgressSub.textContent = '';
+
+    // Primary: stream straight from Google Drive (real Range/seek). Falls
+    // back to the base64 proxy if the file isn't streamable, so playback
+    // never regresses to a blank player. Every async step is guarded by the
+    // session token so a stale open can't paint over a newer one.
+    fetchDirectVideoUrl(fid).then(function (url) {
+      if (session !== playerSession) return;
+      return loadVideoInFrame(url, session).then(function () {
+        if (session !== playerSession) return;
+        // Show Drive's player in the iframe; hide our custom video/progress.
+        els.playerVideo.classList.add('hidden');
+        els.playerVideo.removeAttribute('src');
+        els.playerVideo.load();
+        els.playerStatus.classList.add('hidden');
+        els.playerProgress.classList.add('hidden');
+        els.playerFrame.classList.remove('hidden');
+      });
+    }).catch(function () {
+      if (session !== playerSession) return;
+      return loadVideoViaProxy(fid, v.sizeBytes, session);
+    });
+  }
+
   function closePlayer() {
+    playerSession++; // invalidate any in-flight async playback
     els.playerOverlay.classList.remove('open');
     els.playerVideo.pause();
     els.playerVideo.removeAttribute('src');
     els.playerVideo.load();
+    els.playerFrame.classList.add('hidden');
+    els.playerFrame.removeAttribute('src');
     els.playerProgress.classList.add('hidden');
+    els.playerDownload.href = '#';
   }
 
   els.playerClose.addEventListener('click', closePlayer);
