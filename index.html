@@ -278,6 +278,25 @@
   }
   .player-status.hidden { display: none; }
   .player-status.is-error { color: #f0a49d; }
+  .player-progress {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 44px;
+    background: linear-gradient(0deg, rgba(0,0,0,0.78), rgba(0,0,0,0));
+    display: flex; flex-direction: column; justify-content: flex-end;
+    padding: 10px 16px 12px; gap: 7px;
+  }
+  .player-progress.hidden { display: none; }
+  .player-progress .progress-label {
+    font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #e7e6e2;
+    display: flex; justify-content: space-between; gap: 10px;
+  }
+  .player-progress .progress-label .pct { color: var(--accent); font-weight: 600; }
+  .player-progress-track { height: 5px; border-radius: 5px; background: rgba(255,255,255,0.16); overflow: hidden; }
+  .player-progress-fill { height: 100%; width: 0%; background: var(--accent); border-radius: 5px; transition: width 0.2s ease; box-shadow: 0 0 8px rgba(79,209,197,0.6); }
+  .player-progress-fill.indeterminate { width: 38%; animation: progress-slide 1.1s infinite ease-in-out; }
+  @keyframes progress-slide {
+    0% { margin-left: -40%; }
+    100% { margin-left: 105%; }
+  }
   .player-footnote { padding: 10px 16px; font-size: 11.5px; color: var(--text-faint); border-top: 1px solid var(--border); }
 
   footer { margin-top: 32px; color: var(--text-faint); font-size: 11.5px; text-align: center; }
@@ -367,6 +386,10 @@
     <div class="player-frame-wrap">
       <div class="player-status hidden" id="playerStatus"></div>
       <video id="playerVideo" class="hidden" controls playsinline></video>
+      <div class="player-progress hidden" id="playerProgress">
+        <div class="progress-label"><span id="playerProgressLabel">Downloading video…</span><span class="pct" id="playerProgressPct">0%</span></div>
+        <div class="player-progress-track"><div class="player-progress-fill" id="playerProgressFill"></div></div>
+      </div>
     </div>
     <div class="player-footnote">Playing directly from this dashboard's own Drive access — no Drive sharing or Google sign-in needed.</div>
   </div>
@@ -385,7 +408,9 @@
     storageLegend: document.getElementById('storageLegend'), categoryBar: document.getElementById('categoryBar'), categoryLegend: document.getElementById('categoryLegend'),
     breadcrumb: document.getElementById('breadcrumb'), screeningHost: document.getElementById('screeningHost'),
     playerOverlay: document.getElementById('playerOverlay'), playerVideo: document.getElementById('playerVideo'), playerStatus: document.getElementById('playerStatus'),
-    playerTitle: document.getElementById('playerTitle'), playerMeta: document.getElementById('playerMeta'), playerClose: document.getElementById('playerClose')
+    playerTitle: document.getElementById('playerTitle'), playerMeta: document.getElementById('playerMeta'), playerClose: document.getElementById('playerClose'),
+    playerProgress: document.getElementById('playerProgress'), playerProgressFill: document.getElementById('playerProgressFill'),
+    playerProgressPct: document.getElementById('playerProgressPct'), playerProgressLabel: document.getElementById('playerProgressLabel')
   };
 
   var REEL_COLORS = ['--reel-1', '--reel-2', '--reel-3', '--reel-4', '--reel-5', '--reel-6'];
@@ -464,9 +489,31 @@
     p.catch(function () { delete thumbCache[fileId]; }); // don't cache a failure — allow retry
     return p;
   }
-  function fetchVideoDataUri(fileId) {
+  function fetchVideoDataUri(fileId, expectedBytes, onProgress) {
     return fetch(CFG.API_URL + '?action=adminVideo&fileId=' + encodeURIComponent(fileId))
-      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        // Stream the response body so we can report live download progress.
+        // The backend returns JSON containing the video as base64; the number
+        // of base64 characters is ~sizeBytes * 4/3, so we compare bytes
+        // received against that estimate. If no reader is available we fall
+        // back to a plain json() read (no progress).
+        if (!r.body || !r.body.getReader) { return r.json(); }
+        var reader = r.body.getReader();
+        var received = 0;
+        var chunks = [];
+        var decoder = new TextDecoder('utf-8');
+        var totalBase64 = expectedBytes ? expectedBytes * 4 / 3 : 0;
+        function pump() {
+          return reader.read().then(function (res) {
+            if (res.done) { return JSON.parse(chunks.join('')); }
+            received += res.value.byteLength;
+            chunks.push(decoder.decode(res.value, { stream: true }));
+            if (onProgress) onProgress(totalBase64 > 0 ? Math.min(1, received / totalBase64) : null);
+            return pump();
+          });
+        }
+        return pump();
+      })
       .then(function (data) {
         if (data.success === false) throw new Error(data.error || 'Video failed.');
         return 'data:' + data.contentType + ';base64,' + data.dataBase64;
@@ -757,13 +804,33 @@
     els.playerStatus.textContent = 'Loading video…';
     els.playerOverlay.classList.add('open');
 
-    fetchVideoDataUri(fid).then(function (uri) {
+    // Reset + show the download progress bar
+    els.playerProgress.classList.remove('hidden');
+    els.playerProgressFill.classList.remove('indeterminate');
+    els.playerProgressFill.style.width = '0%';
+    els.playerProgressPct.textContent = '0%';
+    els.playerProgressLabel.textContent = 'Downloading video…';
+
+    fetchVideoDataUri(fid, v.sizeBytes, function (p) {
+      if (p == null) {
+        // No expected size to compare against — show an indeterminate pulse.
+        els.playerProgressFill.classList.add('indeterminate');
+        els.playerProgressPct.textContent = '…';
+        return;
+      }
+      els.playerProgressFill.classList.remove('indeterminate');
+      var pc = Math.round(p * 100);
+      els.playerProgressFill.style.width = pc + '%';
+      els.playerProgressPct.textContent = pc + '%';
+    }).then(function (uri) {
       els.playerVideo.src = uri;
       els.playerVideo.classList.remove('hidden');
       els.playerStatus.classList.add('hidden');
+      els.playerProgress.classList.add('hidden');
     }).catch(function (err) {
       els.playerStatus.textContent = err.message || 'Could not load this video.';
       els.playerStatus.classList.add('is-error');
+      els.playerProgress.classList.add('hidden');
     });
   }
 
@@ -772,6 +839,7 @@
     els.playerVideo.pause();
     els.playerVideo.removeAttribute('src');
     els.playerVideo.load();
+    els.playerProgress.classList.add('hidden');
   }
 
   els.playerClose.addEventListener('click', closePlayer);
