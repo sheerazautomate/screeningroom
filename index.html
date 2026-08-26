@@ -302,7 +302,9 @@
     0% { margin-left: -40%; }
     100% { margin-left: 105%; }
   }
-  .player-footnote { padding: 10px 16px; font-size: 11.5px; color: var(--text-faint); border-top: 1px solid var(--border); }
+  .player-footnote { padding: 10px 16px; font-size: 11.5px; color: var(--text-faint); border-top: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .player-footnote .download-btn { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; color: var(--text); background: var(--panel-raised); border: 1px solid var(--border); }
+  .player-footnote .download-btn:hover { border-color: var(--accent-dim); }
 
   footer { margin-top: 32px; color: var(--text-faint); font-size: 11.5px; text-align: center; }
 </style>
@@ -398,7 +400,10 @@
         <div class="player-progress-track"><div class="player-progress-fill" id="playerProgressFill"></div></div>
       </div>
     </div>
-    <div class="player-footnote">Playing from Google Drive's own player (file is link-shared, view-only). Falls back to the dashboard's own Drive access automatically if a video can't be played this way.</div>
+    <div class="player-footnote">
+      <span>View-only link-share · plays in Drive's own player.</span>
+      <a class="btn-ui download-btn" id="playerDownload" href="#" target="_blank" rel="noopener">⬇ Download video</a>
+    </div>
   </div>
 </div>
 
@@ -418,7 +423,7 @@
     playerTitle: document.getElementById('playerTitle'), playerMeta: document.getElementById('playerMeta'), playerClose: document.getElementById('playerClose'),
     playerProgress: document.getElementById('playerProgress'), playerProgressFill: document.getElementById('playerProgressFill'),
     playerProgressPct: document.getElementById('playerProgressPct'), playerProgressLabel: document.getElementById('playerProgressLabel'),
-    playerProgressSub: document.getElementById('playerProgressSub')
+    playerProgressSub: document.getElementById('playerProgressSub'), playerDownload: document.getElementById('playerDownload')
   };
 
   var REEL_COLORS = ['--reel-1', '--reel-2', '--reel-3', '--reel-4', '--reel-5', '--reel-6'];
@@ -466,6 +471,14 @@
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 
   function getFileId(row) { return row.fileId || null; }
+  /* Drive's export URL — the reliable way to *download* a public file. It
+     needs a cookie handshake (so it can't be used as an in-page <video src,
+     which is why playback uses the /preview iframe instead), but opening it
+     in a new tab downloads the file, which is exactly what the player's
+     download button uses. */
+  function driveExportUrl(fileId) {
+    return 'https://drive.google.com/uc?export=download&id=' + encodeURIComponent(fileId) + '&confirm=t';
+  }
   function playIconSvg() { return '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>'; }
   function catBadge(cat) { return cat ? '<span class="badge ' + (cat === 'PSRP' ? 'psrp' : 'private') + '">' + esc(cat) + '</span>' : ''; }
   function emptyState(msg) { return '<div class="empty-state">' + esc(msg) + '</div>'; }
@@ -928,6 +941,8 @@
     var session = ++playerSession;
     els.playerTitle.textContent = v.schoolName;
     els.playerMeta.textContent = v.markaz + (v.category ? ' · ' + v.category : '') + ' · ' + fmtBytes(v.sizeBytes) + ' · ' + fmtDate(v.timestamp);
+    // Direct download link via Drive's export URL — opens in a new tab.
+    els.playerDownload.href = driveExportUrl(fid);
     els.playerVideo.classList.add('hidden');
     els.playerVideo.removeAttribute('src');
     els.playerVideo.load();
@@ -974,6 +989,7 @@
     els.playerFrame.classList.add('hidden');
     els.playerFrame.removeAttribute('src');
     els.playerProgress.classList.add('hidden');
+    els.playerDownload.href = '#';
   }
 
   els.playerClose.addEventListener('click', closePlayer);

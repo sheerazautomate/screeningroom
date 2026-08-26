@@ -96,6 +96,14 @@ net, not the default, and it can only handle files up to roughly 25MB
 (Apps Script's ContentService caps responses, so the largest videos here
 must use the Drive player).
 
+**Download button.** The player footer includes a "Download video" button
+that opens Drive's export URL
+(`https://drive.google.com/uc?export=download&id=<ID>&confirm=t`) in a new
+tab. That endpoint works as a *download* (a fresh tab gets the cookie
+handshake it needs) even though it can't be used as an in-page `<video>`
+source — and the `confirm=t` parameter skips the virus-scan interstitial on
+larger files.
+
 **Download progress.** The byte-based progress bar appears only on the
 proxy fallback path (where the browser receives the base64 JSON). On the
 Drive-player path, Google's player handles playback and progress internally.
