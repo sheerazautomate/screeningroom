@@ -11,5 +11,5 @@
 // if it's ever needed.
 
 window.DASHBOARD_CONFIG = {
-  API_URL: 'PASTE_YOUR_DEPLOYED_GAS_WEB_APP_URL_HERE' // ends in /exec
+  API_URL: 'https://script.google.com/macros/s/AKfycbyqx5plEFyre-1xyo9vDvlsrVzfHxuA5_PamuYBpWCcohtOZ8fGHX-jFoyrWmQ110aN/exec' // ends in /exec
 };
