@@ -24,14 +24,15 @@
  * something it can decode as media. See handleAdminThumb_'s comment.
  *
  * ADMIN_VIDEO_URL is the primary playback path: it makes the file
- * link-readable (Anyone with the link, Viewer) and hands the dashboard a
- * direct Drive download URL, so the <video> element streams the raw bytes
- * with real Range/seek support instead of decoding a base64 blob into
- * memory. adminVideoProxy_ is retained as the fallback for files that
- * can't be streamed directly (un-shareable, oversized scan page, etc.).
+ * link-readable (Anyone with the link, Viewer) and hands the dashboard
+ * Google Drive's own /preview URL, which the dashboard embeds in an
+ * iframe (Drive's player). Direct uc?export=download links are avoided
+ * because they 403 when used as a cross-origin <video src. adminVideoProxy_
+ * is retained as the fallback for files that can't be played this way
+ * (backend not redeployed, un-shareable file, etc.).
  *
- * NOTE the privacy posture change: switching playback to direct links
- * makes each video world-readable by link. That is deliberate and is
+ * NOTE the privacy posture change: switching playback to link-readable
+ * files makes each video world-readable by link. That is deliberate and is
  * documented in the README — thumbnails stay on the base64 proxy.
  */
 
@@ -296,9 +297,17 @@ function handleAdminThumb_(e) {
 
 /**
  * Primary playback path: ensures a video file is link-readable (Anyone
- * with the link, Viewer) and returns a direct Drive download URL so the
- * browser can stream the raw bytes with Range/seek support, instead of
- * the base64 proxy below.
+ * with the link, Viewer) and returns Google Drive's own preview URL, which
+ * the dashboard embeds in an iframe.
+ *
+ * Why embed rather than point a <video> at a direct link: Drive's
+ * uc?export=download endpoint is a *download* URL — it needs a cookie
+ * handshake and 403s when requested cross-origin as a <video src>, so the
+ * browser would show the file as a download, never as a player. The
+ * /preview URL is Drive's player, which is the one reliable way to play a
+ * public Drive video on another site (no CORS rejection, no per-file size
+ * cap). The tradeoff is that it's Google's player, not the dashboard's own
+ * themed controls.
  *
  * The sharing is set here (rather than once at upload time) so it stays
  * self-healing: the first time a video is opened it becomes link-shareable,
@@ -310,7 +319,7 @@ function handleAdminThumb_(e) {
  * in the README). Anyone with the file ID can read the video directly from
  * Drive. Thumbnails are unaffected — they still go through adminThumb_.
  *
- * Returns {success, fileId, size, mimeType, directUrl}. Returns an error
+ * Returns {success, fileId, size, mimeType, embedUrl}. Returns an error
  * output on any failure so the dashboard falls back to handleAdminVideoProxy_.
  */
 function handleAdminVideoUrl_(e) {
@@ -318,7 +327,7 @@ function handleAdminVideoUrl_(e) {
   if (!fileId) return errorOutput_('fileId required.');
   try {
     var file = DriveApp.getFileById(fileId);
-    // Make it link-readable so Drive serves the raw bytes with Range support.
+    // Make it link-readable so Drive's preview player will serve it.
     // Idempotent — safe to call on an already-shared file.
     file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
     return jsonOutput_({
@@ -326,12 +335,11 @@ function handleAdminVideoUrl_(e) {
       fileId: fileId,
       size: file.getSize(),
       mimeType: file.getMimeType(),
-      // `confirm=t` bypasses Google's "can't scan this file for viruses"
-      // interstitial for larger uploads (the dashboard tracks 100MB+ files).
-      directUrl: 'https://drive.google.com/uc?export=download&id=' + encodeURIComponent(fileId) + '&confirm=t'
+      // Drive's own embeddable player. Also served without Google login.
+      embedUrl: 'https://drive.google.com/file/d/' + encodeURIComponent(fileId) + '/preview'
     });
   } catch (err) {
-    return errorOutput_('Could not stream file directly: ' + (err.message || String(err)));
+    return errorOutput_('Could not play file directly: ' + (err.message || String(err)));
   }
 }
 

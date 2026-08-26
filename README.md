@@ -19,8 +19,8 @@ automatically since they read the same live data.
   Screening Room's browsing all split Private School Videos vs. PSRP,
   since a Markaz can have uploads under either.
 * **Screening Room**: folder-grid -> video-grid browsing per Markaz, with
-  real thumbnails (proxied) and streaming in-browser playback (served
-  directly from Drive), see "How thumbnails and playback actually work"
+  real thumbnails (proxied) and in-browser playback via Google Drive's own
+  player (embedded iframe), see "How thumbnails and playback actually work"
   below.
 * **Search**: by school, Markaz, or AEO name, globally or within an open
   Markaz.
@@ -48,7 +48,7 @@ Browser (this dashboard)
    |  GET ?action=adminSummary   -> totals, category split, per-Markaz breakdown, live Drive quota
    |  GET ?action=adminAllVideos -> flat list of every video, every Markaz/category
    |  GET ?action=adminThumb     -> one video's thumbnail, as base64 JSON
-   |  GET ?action=adminVideoUrl  -> makes the file link-readable, returns direct Drive URL (playback streams it)
+   |  GET ?action=adminVideoUrl  -> makes the file link-readable, returns Drive's /preview URL (embedded in an iframe)
    |  GET ?action=adminVideo     -> fallback: one video's full bytes, as base64 JSON (proxy path)
    v
 Google Apps Script Web App (Code.gs routes by ?action=, Admin.gs handles the admin* ones)
@@ -60,7 +60,7 @@ Google Apps Script Web App (Code.gs routes by ?action=, Admin.gs handles the adm
 The dashboard loads `adminSummary` and `adminAllVideos` once on page load
 (in parallel) and does everything else -- the folder grid, the video grid,
 both search bars, every table -- from that data already in memory. Only
-thumbnails and playback go back to the network (playback to Drive directly,
+thumbnails and playback go back to the network (playback via Drive's player,
 one request per video), and only when you actually look at or click one.
 
 ## How thumbnails and playback actually work
@@ -71,28 +71,34 @@ one request per video), and only when you actually look at or click one.
 URI client-side (`fetchThumbDataUri` / `hydrateThumbs`). Thumbnails are
 small, so the base64 overhead is a non-issue and they stay private.
 
-**Playback now streams directly from Drive.** `adminVideoUrl`
+**Playback uses Google Drive's own player.** `adminVideoUrl`
 (`?action=adminVideoUrl&fileId=...`) makes the file link-readable (Anyone
-with the link, Viewer) and returns a direct Drive download URL
-(`https://drive.google.com/uc?export=download&id=...&confirm=t`). The
-dashboard sets the `<video>` element's `src` to that URL, so the browser
-streams the raw bytes with real Range/seek support -- no base64 inflation,
-no whole-file decode into memory before playback starts, and scrubbing the
-timeline seeks the network instead of sitting on a fully-buffered blob.
-The `confirm=t` query passes Google's "can't scan this file for viruses"
-interstitial for the 100MB+ uploads this dashboard tracks.
+with the link, Viewer) and returns Drive's preview URL
+(`https://drive.google.com/file/d/<ID>/preview`). The dashboard embeds that
+in an iframe inside the player box, so Drive's own player streams the video
+-- no base64 inflation, no 50MB Apps Script response cap, and no CORS
+rejection. This is the one reliable way to play a public Drive video on
+another site and it works for any file size.
 
-**Fallback.** If the file can't be streamed directly (un-shareable file,
-Google returning HTML instead of media, a timeout), the dashboard
-automatically falls back to the old `adminVideo` base64 proxy
-(`fetchVideoDataUri`), which decodes the whole file into a `data:` URI.
-That path kept the historically-important "no public sharing / no Google
-sign-in" behavior; here it's a safety net, not the default.
+We deliberately do **not** point a `<video>` at Drive's
+`uc?export=download` URL: that is a *download* endpoint requiring a cookie
+handshake, and it 403s when requested cross-origin as a video source (the
+browser would treat the file as a download, never a player). The tradeoff
+of using `/preview` is that Google's player (native controls) is shown
+rather than the dashboard's own themed controls.
+
+**Fallback.** If the file can't be played this way (backend not redeployed,
+file still un-shareable, a timeout), the dashboard automatically falls back
+to the old `adminVideo` base64 proxy (`fetchVideoDataUri`), which decodes
+the whole file into a `data:` URI. That path keeps the historically-
+important "no public sharing / no Google sign-in" behavior; it's a safety
+net, not the default, and it can only handle files up to roughly 25MB
+(Apps Script's ContentService caps responses, so the largest videos here
+must use the Drive player).
 
 **Download progress.** The byte-based progress bar appears only on the
 proxy fallback path (where the browser receives the base64 JSON). On the
-direct-stream path the browser does the streaming, so we show a brief
-"Connecting…" state until `canplay`, then hand over to the native controls.
+Drive-player path, Google's player handles playback and progress internally.
 
 ## Access
 
