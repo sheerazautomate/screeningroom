@@ -22,6 +22,17 @@
  * raw image/video bytes — ContentService can only serve text content, so
  * a Blob return from doGet never actually reaches the browser as
  * something it can decode as media. See handleAdminThumb_'s comment.
+ *
+ * ADMIN_VIDEO_URL is the primary playback path: it makes the file
+ * link-readable (Anyone with the link, Viewer) and hands the dashboard a
+ * direct Drive download URL, so the <video> element streams the raw bytes
+ * with real Range/seek support instead of decoding a base64 blob into
+ * memory. adminVideoProxy_ is retained as the fallback for files that
+ * can't be streamed directly (un-shareable, oversized scan page, etc.).
+ *
+ * NOTE the privacy posture change: switching playback to direct links
+ * makes each video world-readable by link. That is deliberate and is
+ * documented in the README — thumbnails stay on the base64 proxy.
  */
 
 var CATEGORY_ROOTS_ = {
@@ -284,10 +295,51 @@ function handleAdminThumb_(e) {
 }
 
 /**
- * Proxies full video playback through the script's own Drive access, so
- * the gallery works with no Google login and no public sharing on the
- * files. Same base64-in-JSON shape as handleAdminThumb_, for the same
- * reason (see that function's comment) — the dashboard fetches this,
+ * Primary playback path: ensures a video file is link-readable (Anyone
+ * with the link, Viewer) and returns a direct Drive download URL so the
+ * browser can stream the raw bytes with Range/seek support, instead of
+ * the base64 proxy below.
+ *
+ * The sharing is set here (rather than once at upload time) so it stays
+ * self-healing: the first time a video is opened it becomes link-shareable,
+ * videos nobody has opened stay private, and if one is ever un-shared it's
+ * re-shared on the next open. This does one Drive ACL write per open — fine
+ * for a low-volume admin dashboard.
+ *
+ * NOTE: this makes the file world-readable by link (the deliberate trade-off
+ * in the README). Anyone with the file ID can read the video directly from
+ * Drive. Thumbnails are unaffected — they still go through adminThumb_.
+ *
+ * Returns {success, fileId, size, mimeType, directUrl}. Returns an error
+ * output on any failure so the dashboard falls back to handleAdminVideoProxy_.
+ */
+function handleAdminVideoUrl_(e) {
+  var fileId = e.parameter.fileId;
+  if (!fileId) return errorOutput_('fileId required.');
+  try {
+    var file = DriveApp.getFileById(fileId);
+    // Make it link-readable so Drive serves the raw bytes with Range support.
+    // Idempotent — safe to call on an already-shared file.
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    return jsonOutput_({
+      success: true,
+      fileId: fileId,
+      size: file.getSize(),
+      mimeType: file.getMimeType(),
+      // `confirm=t` bypasses Google's "can't scan this file for viruses"
+      // interstitial for larger uploads (the dashboard tracks 100MB+ files).
+      directUrl: 'https://drive.google.com/uc?export=download&id=' + encodeURIComponent(fileId) + '&confirm=t'
+    });
+  } catch (err) {
+    return errorOutput_('Could not stream file directly: ' + (err.message || String(err)));
+  }
+}
+
+/**
+ * Fallback playback: proxies the full video through the script's own Drive
+ * access, so the gallery works with no Google login and no public sharing
+ * on the files. Same base64-in-JSON shape as handleAdminThumb_, for the
+ * same reason (see that function's comment) — the dashboard fetches this,
  * then sets the <video> element's src to a data: URI built from it.
  *
  * Known limitations:

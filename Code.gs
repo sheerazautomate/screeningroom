@@ -81,6 +81,8 @@ function doGet(e) {
         return handleAdminSearch_(e);
       case 'adminThumb':
         return handleAdminThumb_(e);
+      case 'adminVideoUrl':
+        return handleAdminVideoUrl_(e);
       case 'adminVideo':
         return handleAdminVideoProxy_(e);
       case 'adminFailures':

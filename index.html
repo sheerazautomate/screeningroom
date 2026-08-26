@@ -396,7 +396,7 @@
         <div class="player-progress-track"><div class="player-progress-fill" id="playerProgressFill"></div></div>
       </div>
     </div>
-    <div class="player-footnote">Playing directly from this dashboard's own Drive access — no Drive sharing or Google sign-in needed.</div>
+    <div class="player-footnote">Streamed directly from Google Drive (file is link-shared, view-only). Falls back to the dashboard's own Drive access automatically if a video can't be streamed directly.</div>
   </div>
 </div>
 
@@ -428,6 +428,12 @@
     sort: { markaz: { key: 'totalBytes', dir: -1 }, videos: { key: 'timestamp', dir: -1 }, large: { key: 'sizeBytes', dir: -1 }, recent: { key: 'timestamp', dir: -1 } },
     markazFilter: null, screeningMarkaz: null, screeningCategory: 'Private', screeningSearch: ''
   };
+
+  // Player session token. Incremented on every open/close; any in-flight
+  // async playback (direct stream or proxy fallback) that started under an
+  // older token bails out, so opening video A then quickly opening video B
+  // can't let A's promise paint over B — or re-open a closed player.
+  var playerSession = 0;
 
   function initTheme() {
     var savedTheme = localStorage.getItem('vcompress-theme') || 'dark';
@@ -547,6 +553,20 @@
       .then(function (data) {
         if (data.success === false) throw new Error(data.error || 'Video failed.');
         return 'data:' + data.contentType + ';base64,' + data.dataBase64;
+      });
+  }
+  /* Direct-stream path: ask the backend to make the file link-readable and
+     hand back a Drive download URL, so the <video> element streams the raw
+     bytes with real Range/seek support (no base64 inflation, no whole-file
+     decode into memory). Rejects when the backend can't stream it, so the
+     caller can fall back to fetchVideoDataUri. */
+  function fetchDirectVideoUrl(fileId) {
+    return fetch(CFG.API_URL + '?action=adminVideoUrl&fileId=' + encodeURIComponent(fileId))
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data.success === false) throw new Error(data.error || 'Direct stream unavailable.');
+        if (!data.directUrl) throw new Error('No direct stream URL returned.');
+        return data.directUrl;
       });
   }
   function hydrateThumbs(root) {
@@ -823,18 +843,36 @@
     });
   }
 
-  function openPlayer(v) {
-    var fid = getFileId(v);
-    if (!fid) { alert('This record has no Drive file ID on record.'); return; }
-    els.playerTitle.textContent = v.schoolName;
-    els.playerMeta.textContent = v.markaz + (v.category ? ' · ' + v.category : '') + ' · ' + fmtBytes(v.sizeBytes) + ' · ' + fmtDate(v.timestamp);
+  /* Resolves once the <video> element can actually play the given URL.
+     Rejects on a media error or if nothing is playable within a timeout,
+     so the caller can fall back to the base64 proxy. Bails (neither
+     resolves nor rejects) if the session has been superseded by a newer
+     open/close, and never clears the listeners it shares with that newer
+     session. */
+  function loadVideoFromUrl(url, session) {
+    return new Promise(function (resolve, reject) {
+      var video = els.playerVideo;
+      var settled = false;
+      function isStale() { return session !== playerSession; }
+      var timer = setTimeout(function () { fail(new Error('Timed out connecting to Drive.')); }, 20000);
+      function done() { if (settled || isStale()) return; settled = true; clearTimeout(timer); resolve(); }
+      function fail(err) { if (settled) return; if (isStale()) { clearTimeout(timer); return; } settled = true; clearTimeout(timer); reject(err); }
+      video.oncanplay = done;
+      video.onerror = function () { fail(new Error('Drive returned an unplayable response.')); };
+      video.src = url;
+      video.load();
+    });
+  }
+
+  /* Fallback path: decode the whole video through the backend proxy into a
+     data: URI (see fetchVideoDataUri). Slower for large files and no real
+     seek, but works whether or not a file is shareable. */
+  function loadVideoViaProxy(fid, sizeBytes, session) {
+    function isStale() { return session !== playerSession; }
     els.playerVideo.classList.add('hidden');
     els.playerVideo.removeAttribute('src');
     els.playerStatus.classList.remove('hidden', 'is-error');
     els.playerStatus.textContent = 'Loading video…';
-    els.playerOverlay.classList.add('open');
-
-    // Reset + show the download progress bar.
     els.playerProgress.classList.remove('hidden');
     els.playerProgressFill.classList.remove('indeterminate');
     els.playerProgressFill.style.width = '0%';
@@ -842,10 +880,8 @@
     els.playerProgressLabel.textContent = 'Downloading video…';
     els.playerProgressSub.textContent = '0 B received';
 
-    fetchVideoDataUri(fid, v.sizeBytes, function (pc, received, total) {
-      // pc may be null when we have no total to compare against; the
-      // important part is the real received byte count (what the devtools
-      // Network tab would show), which we always render.
+    return fetchVideoDataUri(fid, sizeBytes, function (pc, received, total) {
+      if (isStale()) return; // don't update a stale player's progress
       if (pc == null) {
         els.playerProgressFill.classList.add('indeterminate');
         els.playerProgressPct.textContent = '…';
@@ -856,22 +892,64 @@
         els.playerProgressPct.textContent = pct + '%';
       }
       if (received != null) {
-        var shownTotal = total || v.sizeBytes;
+        var shownTotal = total || sizeBytes;
         els.playerProgressSub.textContent = fmtBytes(received) + (shownTotal ? ' of ~' + fmtBytes(shownTotal) + ' transfer' : '') + ' received';
       }
     }).then(function (uri) {
+      if (isStale()) return;
       els.playerVideo.src = uri;
       els.playerVideo.classList.remove('hidden');
       els.playerStatus.classList.add('hidden');
       els.playerProgress.classList.add('hidden');
     }).catch(function (err) {
+      if (isStale()) return;
       els.playerStatus.textContent = err.message || 'Could not load this video.';
       els.playerStatus.classList.add('is-error');
       els.playerProgress.classList.add('hidden');
     });
   }
 
+  function openPlayer(v) {
+    var fid = getFileId(v);
+    if (!fid) { alert('This record has no Drive file ID on record.'); return; }
+    var session = ++playerSession;
+    els.playerTitle.textContent = v.schoolName;
+    els.playerMeta.textContent = v.markaz + (v.category ? ' · ' + v.category : '') + ' · ' + fmtBytes(v.sizeBytes) + ' · ' + fmtDate(v.timestamp);
+    els.playerVideo.classList.add('hidden');
+    els.playerVideo.removeAttribute('src');
+    els.playerVideo.load();
+    els.playerStatus.classList.remove('hidden', 'is-error');
+    els.playerStatus.textContent = 'Connecting…';
+    els.playerOverlay.classList.add('open');
+
+    // Reset to an indeterminate "connecting" state while we try the direct
+    // stream; the proxy fallback re-renders this with byte-level progress.
+    els.playerProgress.classList.remove('hidden');
+    els.playerProgressFill.classList.add('indeterminate');
+    els.playerProgressPct.textContent = '…';
+    els.playerProgressLabel.textContent = 'Connecting to Drive…';
+    els.playerProgressSub.textContent = '';
+
+    // Primary: stream straight from Google Drive (real Range/seek). Falls
+    // back to the base64 proxy if the file isn't streamable, so playback
+    // never regresses to a blank player. Every async step is guarded by the
+    // session token so a stale open can't paint over a newer one.
+    fetchDirectVideoUrl(fid).then(function (url) {
+      if (session !== playerSession) return;
+      return loadVideoFromUrl(url, session).then(function () {
+        if (session !== playerSession) return;
+        els.playerVideo.classList.remove('hidden');
+        els.playerStatus.classList.add('hidden');
+        els.playerProgress.classList.add('hidden');
+      });
+    }).catch(function () {
+      if (session !== playerSession) return;
+      return loadVideoViaProxy(fid, v.sizeBytes, session);
+    });
+  }
+
   function closePlayer() {
+    playerSession++; // invalidate any in-flight async playback
     els.playerOverlay.classList.remove('open');
     els.playerVideo.pause();
     els.playerVideo.removeAttribute('src');
