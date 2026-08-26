@@ -1,15 +1,15 @@
-// vCompress Dashboard config.
+// ScreeningRoom dashboard config.
 //
-// 1. In the Apps Script editor, run printAdminKey_() once (Setup.gs) and
-//    copy the key from the execution log (View > Logs).
-// 2. Paste your Web App /exec URL and that key below.
-// 3. This file is loaded by index.html — commit it as-is to GitHub Pages.
+// Paste your deployed backend's Web App /exec URL below (Apps Script
+// editor -> Deploy -> Manage deployments). This is the same URL used by
+// the vCompress admin dashboard -- both talk to the same Code.gs/Admin.gs
+// backend, just with different frontends.
 //
-// Note: this key is visible to anyone who views this page's source. It's
-// meant to keep the endpoint from being casually scraped, not to withstand
-// a determined attacker. Don't link this dashboard publicly.
+// No admin key: this dashboard is intentionally public, gated only by the
+// obscurity of this URL -- same posture as the vCompress dashboard. See
+// README.md for what that tradeoff means and where to add a check back in
+// if it's ever needed.
 
 window.DASHBOARD_CONFIG = {
-  API_URL: 'https://script.google.com/macros/s/AKfycbyqx5plEFyre-1xyo9vDvlsrVzfHxuA5_PamuYBpWCcohtOZ8fGHX-jFoyrWmQ110aN/exec',
-  ADMIN_KEY: '3f65b0cdfac34771b6d15bebe3738bed12055630c5054a0e8044893a7efa439a'
+  API_URL: 'PASTE_YOUR_DEPLOYED_GAS_WEB_APP_URL_HERE' // ends in /exec
 };
