@@ -854,7 +854,9 @@
       var video = els.playerVideo;
       var settled = false;
       function isStale() { return session !== playerSession; }
-      var timer = setTimeout(function () { fail(new Error('Timed out connecting to Drive.')); }, 20000);
+      // Large files over a slow link can take a while to buffer the first
+      // playable chunk; leave generous headroom before falling back.
+      var timer = setTimeout(function () { fail(new Error('Timed out connecting to Drive.')); }, 45000);
       function done() { if (settled || isStale()) return; settled = true; clearTimeout(timer); resolve(); }
       function fail(err) { if (settled) return; if (isStale()) { clearTimeout(timer); return; } settled = true; clearTimeout(timer); reject(err); }
       video.oncanplay = done;
@@ -903,7 +905,16 @@
       els.playerProgress.classList.add('hidden');
     }).catch(function (err) {
       if (isStale()) return;
-      els.playerStatus.textContent = err.message || 'Could not load this video.';
+      var msg = err.message || 'Could not load this video.';
+      // Files over ~25MB can't be delivered through the base64 proxy — Apps
+      // Script's ContentService caps responses around 50MB and base64 inflates
+      // by ~33%, so a 46MB video (~62MB of JSON) is killed mid-transfer and the
+      // browser reports a network error. Direct streaming fixes this, but only
+      // once the backend exposes adminVideoUrl (i.e. is redeployed).
+      if (sizeBytes > 25 * 1024 * 1024) {
+        msg += ' This video is too large to stream through the dashboard proxy. Make sure the backend is redeployed so it can stream directly from Drive.';
+      }
+      els.playerStatus.textContent = msg;
       els.playerStatus.classList.add('is-error');
       els.playerProgress.classList.add('hidden');
     });
